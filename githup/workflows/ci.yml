@@ -1,0 +1,53 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: pip install -r worker/requirements.txt
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform format and validate
+        run: |
+          terraform fmt -check
+          terraform init -backend=false
+          terraform validate
+
+      - name: Build Docker image
+        run: docker build -t order-worker:ci .
+
+      - name: Start emulator and wait for port
+        run: |
+          # Replace with your emulator start command if running from a script/binary/container
+          # Example: nohup your-emulator-command > /tmp/emulator.log 2>&1 &
+          for i in $(seq 1 30); do
+            if python3 -c "import socket; s=socket.create_connection(('127.0.0.1', 9297), timeout=1); s.close()" 2>/dev/null; then
+              echo "Emulator listening on 127.0.0.1:9297"
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Run pytest integration suite
+        env:
+          PYTHONPATH: .
+          AWS_ENDPOINT_URL: http://127.0.0.1:9297
+          AWS_DEFAULT_REGION: us-east-1
+        run: pytest -v tests/test_pipeline.py
